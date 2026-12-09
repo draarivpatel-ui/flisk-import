@@ -129,6 +129,13 @@ function looksSecret(value: string): boolean {
   return hasSecretShape(value) || /SECRET|TOKEN|PASSWORD|PASSWD/i.test(value);
 }
 
+function looksLikeChosenCredential(value: string): boolean {
+  return (
+    hasSecretShape(value) ||
+    (/^[A-Za-z0-9+/_=.-]{6,}$/.test(value) && /[0-9]/.test(value) && /[A-Za-z]/.test(value))
+  );
+}
+
 /** `POSTGRES_PASSWORD_FILE=/run/secrets/pg`: the path of a mounted secret file, which is not a secret itself. */
 function isSecretFilePath(key: string, value: string): boolean {
   return /_FILE$/.test(key) && /^\/[A-Za-z0-9_./-]+$/.test(value);
@@ -342,7 +349,7 @@ export function planWrites(plan: ImportPlan, force: boolean): WritePlan {
       } else if (literal !== undefined && isSecretFilePath(key, literal)) env[key] = literal;
       else if (
         literal !== undefined &&
-        !(CREDENTIAL_NAME.test(key) ? hasSecretShape(literal) : looksSecret(literal))
+        !(CREDENTIAL_NAME.test(key) ? looksLikeChosenCredential(literal) : looksSecret(literal))
       )
         env[key] = literal;
     }
