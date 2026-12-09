@@ -129,10 +129,18 @@ function looksSecret(value: string): boolean {
   return hasSecretShape(value) || /SECRET|TOKEN|PASSWORD|PASSWD/i.test(value);
 }
 
+/** Sample values Compose files commit for local dev; copying them protects nothing and keeps a fresh clone working. */
+const PLACEHOLDER_CREDENTIAL =
+  /^(?:pass(?:word|wd)?|secret|changeme|example|postgres|mysql|mariadb|root|admin|guest|test|dev)$/i;
+
 function looksLikeChosenCredential(value: string): boolean {
+  if (hasSecretShape(value)) return true;
+  if (PLACEHOLDER_CREDENTIAL.test(value)) return false;
+  if (looksSecret(value)) return true;
+  if (value.length < 6 || /\s/.test(value) || value.includes("://")) return false;
   return (
-    hasSecretShape(value) ||
-    (/^[A-Za-z0-9+/_=.-]{6,}$/.test(value) && /[0-9]/.test(value) && /[A-Za-z]/.test(value))
+    (/^[A-Za-z0-9+/_=.-]+$/.test(value) && /[0-9]/.test(value) && /[A-Za-z]/.test(value)) ||
+    /[!#$%&*^~?@]/.test(value)
   );
 }
 
@@ -314,10 +322,11 @@ export function planWrites(plan: ImportPlan, force: boolean): WritePlan {
         `healthCheck.command ${JSON.stringify(healthCheck.command)} is kept as Compose wrote it; Flisk probes with it instead of ${healthCheckPath}`,
       );
     // What goes into the committed service.json `env` (Flisk 1.4.24): a literal already written in the Compose file,
-    // unless that value itself has the shape or entropy of a real credential. Moving a plain literal to a gitignored
-    // file would not protect it, since docker-compose.yml already commits it; it would only break a fresh clone. A
-    // credential-named bare `${VAR}` has no value in the Compose file, so it stays a required secret. Every other
-    // secret-looking name is injected from the gitignored .env, which gets a literal secret-looking value.
+    // unless that value itself has the shape or entropy of a real credential, says so, or looks like a chosen
+    // password outside the local-development placeholder list. Moving a plain literal to a gitignored file would not
+    // protect it, since docker-compose.yml already commits it; it would only break a fresh clone. A credential-named
+    // bare `${VAR}` has no value in the Compose file, so it stays a required secret. Every other secret-looking name
+    // is injected from the gitignored .env, which gets a literal secret-looking value.
     const validNames = service.envKeys.filter((key) => ENV_NAME.test(key));
     const env: Record<string, string> = {};
     const requiredReferences = new Set<string>();

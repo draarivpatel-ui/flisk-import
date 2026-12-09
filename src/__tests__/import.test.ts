@@ -199,7 +199,7 @@ volumes:
           healthcheck: ["curl","-f","http://localhost:5000/health"] (interval 5s, timeout 3s, retries 12, start period 10s)
           depends:   db (service_healthy)
           profiles:  seed
-          env:       APP_ORIGIN, SECRET_TOKEN (committed params: APP_ORIGIN, SECRET_TOKEN)
+          env:       APP_ORIGIN, SECRET_TOKEN (committed params: APP_ORIGIN; required secrets: SECRET_TOKEN)
           write:     services/shop/vote/service.json  [create]
           note:      healthCheck.command ["curl","-f","http://localhost:5000/health"] is kept as Compose wrote it; Flisk probes with it instead of /health
           note:      published on 127.0.0.1 only: 9229->9229/tcp
@@ -913,6 +913,40 @@ describe("environment from Compose", () => {
     expect(readFileSync(join(root, ".env"), "utf8")).toBe("EXISTING=1\n");
   });
 
+  it.each([
+    { value: "postgres", committed: true },
+    { value: "password", committed: true },
+    { value: "example", committed: true },
+    { value: "changeme", committed: true },
+    { value: "hunter2", committed: false },
+    { value: "s3cr3t", committed: false },
+    { value: "P@ssw0rd!", committed: false },
+    { value: "my-secret-value", committed: false },
+    { value: "SECRET_TOKEN_mysql", committed: false },
+  ])("classifies POSTGRES_PASSWORD literal $value", ({ value, committed }) => {
+    tree({
+      "docker-compose.yml": [
+        "services:",
+        "  db:",
+        "    image: postgres:16",
+        "    environment:",
+        `      POSTGRES_PASSWORD: ${value}`,
+        "",
+      ].join("\n"),
+    });
+    const writes = planWrites(buildPlan(root), false);
+    const db = writes.items.find((i) => i.service.name === "db")?.manifest;
+    if (committed) {
+      expect(db?.env).toEqual({ POSTGRES_PASSWORD: value });
+      expect(db).not.toHaveProperty("secrets");
+      expect(writes.env.add).not.toHaveProperty("POSTGRES_PASSWORD");
+    } else {
+      expect(db).not.toHaveProperty("env");
+      expect(db?.secrets).toEqual({ required: ["POSTGRES_PASSWORD"] });
+      expect(writes.env.add).toHaveProperty("POSTGRES_PASSWORD", value);
+    }
+  });
+
   it("requires the referenced variable for an aliased credential and keeps nested fallbacks", () => {
     tree({
       "docker-compose.yml": [
@@ -1070,8 +1104,9 @@ describe("environment from Compose", () => {
     const writes = importLiteralAndReference(["POSTGRES_PASSWORD: $$DB_PASSWORD"]);
     const literal = writes.items.find((i) => i.service.name === "api");
     const escaped = writes.items.find((i) => i.service.name === "db");
-    expect(escaped?.manifest.env).toEqual({ POSTGRES_PASSWORD: "$$DB_PASSWORD" });
-    expect(escaped?.manifest).not.toHaveProperty("secrets");
+    expect(escaped?.manifest).not.toHaveProperty("env");
+    expect(escaped?.manifest.secrets).toEqual({ required: ["POSTGRES_PASSWORD"] });
+    expect(writes.env.add).toHaveProperty("POSTGRES_PASSWORD", "$$DB_PASSWORD");
     expect(writes.env.add).toHaveProperty("DB_PASSWORD", "example-user:container-only@db");
     expect(literal?.notes).not.toContain(collisionNote("DB_PASSWORD"));
   });
