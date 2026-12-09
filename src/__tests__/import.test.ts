@@ -1101,6 +1101,33 @@ describe("environment from Compose", () => {
     );
   });
 
+  it("carries a literal dollar in a mixed unbraced Compose template", () => {
+    tree({
+      "docker-compose.yml": [
+        "services:",
+        "  api:",
+        "    image: busybox:1",
+        "    environment:",
+        "      DB_NAME: example-user:container-only@db",
+        "  app:",
+        "    image: example/app:1",
+        "    environment:",
+        "      NOTE: cost$ $DB_NAME",
+        "",
+      ].join("\n"),
+    });
+    const writes = planWrites(buildPlan(root), false);
+    const literal = writes.items.find((i) => i.service.name === "api");
+    const app = writes.items.find((i) => i.service.name === "app");
+    expect(app?.manifest.env).toEqual({ NOTE: "cost$ $DB_NAME" });
+    expect(app?.manifest).not.toHaveProperty("secrets");
+    expect(literal?.manifest.secrets).toEqual({ required: ["DB_NAME"] });
+    expect(writes.env.add).not.toHaveProperty("DB_NAME");
+    expect(literal?.notes).toContain(
+      "container literal not copied for DB_NAME: Compose interpolation reads the project .env, not container environment; add the project value there",
+    );
+  });
+
   it("carries nested unbraced references in braced Compose expressions", () => {
     tree({
       "docker-compose.yml": [

@@ -681,8 +681,8 @@ export function isComposeExpression(value: string): boolean {
 
 /**
  * A value that mixes Compose expressions with literal text (`${SERVER_NAME:-localhost, :443}, php:80`,
- * `db-$DB_NAME`), every unescaped reference starting a valid expression. Undefined when it is not one; else the
- * literal text with the expressions taken out.
+ * `db-$DB_NAME`), every unescaped reference starting a valid expression. A dollar that starts neither form is
+ * literal text. Undefined when it is not one; else the literal text with the expressions taken out.
  */
 export function composeTemplateText(value: string): string | undefined {
   if (value.includes("\n")) return undefined;
@@ -701,7 +701,7 @@ export function composeTemplateText(value: string): string | undefined {
       i = end;
       continue;
     }
-    if (value[i] === "$") return undefined;
+    if (value[i] === "$" && value[i + 1] === "{") return undefined;
     literal += value[i];
     i++;
   }
