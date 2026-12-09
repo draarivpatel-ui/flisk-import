@@ -221,6 +221,7 @@ export function planWrites(plan: ImportPlan, force: boolean): WritePlan {
       Object.values(service.envRefs).flatMap((reference) => composeReferenceNames(reference)),
     ),
   );
+  const containerEnvLiteralNames = new Set(accepted.flatMap((service) => Object.keys(service.env)));
 
   for (const service of accepted) {
     const path = resolve(servicesDir, stack, service.name, "service.json");
@@ -358,6 +359,7 @@ export function planWrites(plan: ImportPlan, force: boolean): WritePlan {
       );
     const missing: string[] = [];
     const blocked: string[] = [];
+    const containerValues: string[] = [];
     for (const key of secretNames) {
       if (envKept.has(key) || key in envAdd) continue;
       const literal = service.env[key];
@@ -366,12 +368,19 @@ export function planWrites(plan: ImportPlan, force: boolean): WritePlan {
         continue;
       }
       const value = projectEnvReferences.has(key) ? undefined : literal;
-      if (value === undefined) missing.push(key);
-      else envAdd[key] = value;
+      if (value === undefined) {
+        if (projectEnvReferences.has(key) && containerEnvLiteralNames.has(key))
+          containerValues.push(key);
+        else missing.push(key);
+      } else envAdd[key] = value;
     }
     if (blocked.length)
       notes.push(
         `container literal not copied for ${blocked.join(", ")}: Compose interpolation reads the project .env, not container environment; add the project value there`,
+      );
+    for (const key of containerValues)
+      notes.push(
+        `Compose interpolation cannot read the container environment value for ${key}; add the project value to the project .env`,
       );
     if (missing.length)
       notes.push(

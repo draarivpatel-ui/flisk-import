@@ -638,8 +638,14 @@ function expressionEnd(text: string, start: number): number | undefined {
       if (end === undefined) return undefined;
       i = end;
     } else if (text[i] === "}") return i + 1;
-    else if (text[i] === "\n" || text[i] === "$") return undefined;
-    else i++;
+    else if (text[i] === "\n") return undefined;
+    else if (text[i] === "$") {
+      if (text[i + 1] === "$") {
+        i += 2;
+        continue;
+      }
+      i = unbracedReferenceEnd(text, i) ?? i + 1;
+    } else i++;
   }
   return undefined;
 }
