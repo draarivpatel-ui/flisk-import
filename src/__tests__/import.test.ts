@@ -934,6 +934,72 @@ describe("environment from Compose", () => {
     },
   );
 
+  it.each([
+    {
+      label: "the literal service first",
+      literalService: "api",
+      referenceService: "db",
+      projectEnv: false,
+    },
+    {
+      label: "the referencing service first",
+      literalService: "web",
+      referenceService: "db",
+      projectEnv: false,
+    },
+    {
+      label: "an existing project value",
+      literalService: "api",
+      referenceService: "db",
+      projectEnv: true,
+    },
+  ])(
+    "does not supply a cross-service project reference from a container literal with $label",
+    ({ literalService, referenceService, projectEnv }) => {
+      const literalBlock = [
+        `  ${literalService}:`,
+        "    image: busybox:1",
+        "    environment:",
+        "      DB_PASSWORD: example-user:container-only@db",
+      ].join("\n");
+      const referenceBlock = [
+        `  ${referenceService}:`,
+        "    image: postgres:16",
+        "    environment:",
+        "      POSTGRES_PASSWORD: ${DB_PASSWORD}",
+      ].join("\n");
+      tree({
+        "docker-compose.yml": ["services:", literalBlock, referenceBlock, ""].join("\n"),
+        ...(projectEnv ? { ".env": "DB_PASSWORD=project-only\n" } : {}),
+      });
+      const writes = planWrites(buildPlan(root), false);
+      expect(writes.items.map((item) => item.service.name)).toEqual(
+        [literalService, referenceService].sort(),
+      );
+      const literal = writes.items.find((i) => i.service.name === literalService);
+      const reference = writes.items.find((i) => i.service.name === referenceService);
+      expect(literal?.manifest.secrets).toEqual({ required: ["DB_PASSWORD"] });
+      expect(reference?.manifest.env).toEqual({ POSTGRES_PASSWORD: "${DB_PASSWORD}" });
+      expect(reference?.manifest.secrets).toEqual({ required: ["DB_PASSWORD"] });
+      expect(writes.env.add).not.toHaveProperty("DB_PASSWORD");
+      const missing =
+        "no literal value in docker-compose.yml for DB_PASSWORD; add it to the project .env";
+      const collision =
+        "container literal not copied for DB_PASSWORD: Compose interpolation reads the project .env, not container environment; add the project value there";
+      if (projectEnv) {
+        expect(reference?.notes).not.toContain(missing);
+        expect(literal?.notes).not.toContain(collision);
+      } else {
+        expect(reference?.notes).toContain(missing);
+        expect(literal?.notes).toContain(collision);
+      }
+      applyWrites(writes);
+      if (projectEnv)
+        expect(readFileSync(join(root, ".env"), "utf8")).toBe("DB_PASSWORD=project-only\n");
+      else expect(existsSync(join(root, ".env"))).toBe(false);
+    },
+  );
+
   it("names a value it could not copy", () => {
     tree({ "docker-compose.yml": compose });
     const writes = planWrites(buildPlan(root), false);

@@ -67,6 +67,22 @@ const CREDENTIAL_NAME =
 /** A Compose `${VAR}` reference with no default, which a fresh clone must supply. */
 const BARE_COMPOSE_REFERENCE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
 
+/** Every variable name a Compose env value references, nested defaults included. */
+function composeReferenceNames(value: string): string[] {
+  const names: string[] = [];
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] !== "$") continue;
+    if (value[i + 1] === "$") {
+      i++;
+      continue;
+    }
+    if (value[i + 1] !== "{") continue;
+    const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(value.slice(i + 2))?.[0];
+    if (name) names.push(name);
+  }
+  return names;
+}
+
 /** Query parameters that carry a credential (`?token=`, `?api_key=`, `&sig=`); `authSource` and the like do not. */
 const CREDENTIAL_QUERY =
   /token|secret|pass(word|wd)?$|api[_-]?key|^key$|^sig(nature)?$|access[_-]?key/i;
@@ -185,6 +201,13 @@ export function planWrites(plan: ImportPlan, force: boolean): WritePlan {
     return !reason;
   });
   const names = new Set(accepted.map((s) => s.name));
+  // Compose interpolation reads the project environment before any container environment exists.
+  // Reserve those names across the whole plan before copying secret-shaped container literals into it.
+  const projectEnvReferences = new Set(
+    accepted.flatMap((service) =>
+      Object.values(service.envRefs).flatMap((reference) => composeReferenceNames(reference)),
+    ),
+  );
 
   for (const service of accepted) {
     const path = resolve(servicesDir, stack, service.name, "service.json");
@@ -320,12 +343,22 @@ export function planWrites(plan: ImportPlan, force: boolean): WritePlan {
         `environment names not written (Flisk accepts A-Z, 0-9 and _): ${skippedNames.join(", ")}`,
       );
     const missing: string[] = [];
+    const blocked: string[] = [];
     for (const key of secretNames) {
-      const value = requiredReferences.has(key) ? undefined : service.env[key];
       if (envKept.has(key) || key in envAdd) continue;
+      const literal = service.env[key];
+      if (projectEnvReferences.has(key) && !(key in env) && literal !== undefined) {
+        blocked.push(key);
+        continue;
+      }
+      const value = projectEnvReferences.has(key) ? undefined : literal;
       if (value === undefined) missing.push(key);
       else envAdd[key] = value;
     }
+    if (blocked.length)
+      notes.push(
+        `container literal not copied for ${blocked.join(", ")}: Compose interpolation reads the project .env, not container environment; add the project value there`,
+      );
     if (missing.length)
       notes.push(
         `no literal value in docker-compose.yml for ${missing.join(", ")}; add it to the project .env`,
