@@ -48,14 +48,37 @@ function containerPort(entry: unknown): number | undefined {
   return /^\d+$/.test(first) ? Number.parseInt(first, 10) : undefined;
 }
 
-/** Well-known non-HTTP ports: SSH, SMTP, ZooKeeper, MQTT, then databases and brokers. */
-const NON_HTTP_PORTS = new Set([
-  22, 25, 1883, 2181, 3306, 5432, 5672, 6379, 9092, 9200, 11211, 27017,
-]);
+export interface NonHttpService {
+  readonly port?: number;
+  readonly images?: readonly string[];
+  readonly reason: string;
+}
+
+/** Well-known non-HTTP protocols, ports, and images. */
+export const NON_HTTP_SERVICES: readonly NonHttpService[] = [
+  { port: 22, images: ["openssh-server"], reason: "SSH" },
+  { port: 25, reason: "SMTP" },
+  { port: 1883, reason: "MQTT" },
+  { port: 2181, images: ["zookeeper"], reason: "ZooKeeper" },
+  { port: 3306, images: ["mysql", "mariadb"], reason: "MySQL / MariaDB" },
+  { port: 5432, images: ["postgres"], reason: "PostgreSQL" },
+  { port: 5672, images: ["rabbitmq"], reason: "RabbitMQ AMQP" },
+  { port: 6379, images: ["redis", "valkey"], reason: "Redis / Valkey" },
+  { port: 9092, images: ["kafka"], reason: "Kafka" },
+  { port: 9200, reason: "Elasticsearch" },
+  { port: 11211, images: ["memcached"], reason: "Memcached" },
+  { port: 27017, images: ["mongo", "mongodb"], reason: "MongoDB" },
+];
+
+const NON_HTTP_PORTS = new Set(
+  NON_HTTP_SERVICES.flatMap((s) => (s.port !== undefined ? [s.port] : [])),
+);
 
 /** Images whose primary service protocol is not HTTP. Matched against the image name, not its tag. */
-const NON_HTTP_IMAGE =
-  /(^|\/)(postgres|mysql|mariadb|mongo|mongodb|redis|valkey|memcached|rabbitmq|kafka|zookeeper|openssh-server)(:|@|$)/i;
+const NON_HTTP_IMAGE = new RegExp(
+  `(^|/)(${NON_HTTP_SERVICES.flatMap((s) => s.images ?? []).join("|")})(:|@|$)`,
+  "i",
+);
 
 export function isNonHttpImage(image: string): boolean {
   return NON_HTTP_IMAGE.test(image);

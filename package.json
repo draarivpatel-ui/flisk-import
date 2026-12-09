@@ -1,6 +1,6 @@
 {
   "name": "flisk-import",
-  "version": "0.18.3",
+  "version": "0.19.1",
   "description": "Import a repository's Compose file into Flisk service.json files, or register its Tiltfile.",
   "type": "module",
   "license": "MIT",
@@ -20,20 +20,20 @@
   },
   "scripts": {
     "prepare": "npm run build",
-    "build": "tsc --project tsconfig.build.json && chmod +x dist/cli.js",
+    "build": "tsc --project tsconfig.build.json && node -e \"require('node:fs').chmodSync('dist/cli.js', 0o755)\"",
     "typecheck": "tsc --noEmit",
     "lint": "biome check . --error-on-warnings",
     "test": "vitest run"
   },
   "dependencies": {
-    "commander": "^15.0.0",
+    "commander": "^15.1.0",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@biomejs/biome": "~2.5.15",
-    "@types/node": "^22.0.0",
+    "@types/node": "^26.6.11",
     "typescript": "^7.0.2",
-    "vitest": "^5.0.0"
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public"

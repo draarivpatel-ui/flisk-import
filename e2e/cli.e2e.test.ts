@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,6 +32,10 @@ beforeEach(() => {
 afterEach(() => rmSync(work, { recursive: true, force: true }));
 
 describe("flisk-import (built CLI)", () => {
+  it.skipIf(process.platform === "win32")("marks the built CLI executable on POSIX", () => {
+    expect(statSync(CLI).mode & 0o111).toBe(0o111);
+  });
+
   it("--dry-run prints the root Compose plan and writes nothing", () => {
     const r = run(["shop", "--dry-run"]);
     expect(r.code).toBe(0);

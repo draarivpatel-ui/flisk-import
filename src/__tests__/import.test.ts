@@ -34,6 +34,18 @@ afterEach(() => rmSync(dirname(root), { recursive: true, force: true }));
 
 const serviceJson = (name: string) => join(root, "services", "shop", name, "service.json");
 
+/** Imports `compose` into the temp project: the plan text, and the `container` of each written service.json. */
+function container(compose: string) {
+  tree({ "docker-compose.yml": compose });
+  const plan = buildPlan(root);
+  const writes = planWrites(plan, false);
+  applyWrites(writes);
+  return {
+    text: formatPlan(plan, writes),
+    of: (name: string) => JSON.parse(readFileSync(serviceJson(name), "utf8")).container,
+  };
+}
+
 describe("root Compose import", () => {
   const compose = [
     "services:",
@@ -120,43 +132,41 @@ describe("root Compose import", () => {
 
   it("prints the carried volumes, mounts, profile, target, healthcheck and env split", () => {
     tree({
-      "docker-compose.yml": [
-        "services:",
-        "  db:",
-        "    image: postgres:16",
-        "    environment:",
-        "      POSTGRES_USER: app",
-        "    volumes:",
-        "      - db-data:/var/lib/postgresql/data",
-        "    healthcheck:",
-        "      test: ['CMD', 'pg_isready', '-U', 'app']",
-        "      interval: 2s",
-        "      timeout: 5s",
-        "      retries: 30",
-        "  vote:",
-        "    build:",
-        "      context: ./vote",
-        "      target: dev",
-        "    ports: ['5000', '9229']",
-        "    volumes:",
-        "      - './vote:/app:ro'",
-        "      - './healthchecks:/healthchecks:ro'",
-        "    profiles: [seed]",
-        "    environment:",
-        "      APP_ORIGIN: http://localhost:5000",
-        "      SECRET_TOKEN: super-secret-value",
-        "    depends_on:",
-        "      db:",
-        "        condition: service_healthy",
-        "    healthcheck:",
-        "      test: ['CMD', 'curl', '-f', 'http://localhost:5000/health']",
-        "      interval: 5s",
-        "      timeout: 3s",
-        "      retries: 12",
-        "      start_period: 10s",
-        "volumes:",
-        "  db-data:",
-      ].join("\n"),
+      "docker-compose.yml": `services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: app
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-U', 'app']
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  vote:
+    build:
+      context: ./vote
+      target: dev
+    ports: ['5000', '9229']
+    volumes:
+      - './vote:/app:ro'
+      - './healthchecks:/healthchecks:ro'
+    profiles: [seed]
+    environment:
+      APP_ORIGIN: http://localhost:5000
+      SECRET_TOKEN: super-secret-value
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:5000/health']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+volumes:
+  db-data:`,
       "vote/Dockerfile": "FROM node:22 AS dev\nFROM node:22 AS prod\n",
       "healthchecks/check.sh": "#!/bin/sh\nexit 0\n",
     });
@@ -1839,17 +1849,6 @@ describe("Compose stop_grace_period, network aliases, extra_hosts, ulimits and c
 });
 
 describe("Compose command and entrypoint strings, split as Compose splits them", () => {
-  function container(compose: string) {
-    tree({ "docker-compose.yml": compose });
-    const plan = buildPlan(root);
-    const writes = planWrites(plan, false);
-    applyWrites(writes);
-    return {
-      text: formatPlan(plan, writes),
-      of: (name: string) => JSON.parse(readFileSync(serviceJson(name), "utf8")).container,
-    };
-  }
-
   it("writes codecov's minio `command: server /export` as exec-form arguments", () => {
     const { of } = container(
       "services:\n  minio:\n    image: minio/minio:RELEASE.2020-04-15T00-39-01Z\n    command: server /export\n",
@@ -2224,17 +2223,6 @@ describe("the Compose project name, recorded for an export", () => {
 });
 
 describe("$$ and Compose variables in container.command (EDDI)", () => {
-  function container(compose: string) {
-    tree({ "docker-compose.yml": compose });
-    const plan = buildPlan(root);
-    const writes = planWrites(plan, false);
-    applyWrites(writes);
-    return {
-      text: formatPlan(plan, writes),
-      of: (name: string) => JSON.parse(readFileSync(serviceJson(name), "utf8")).container,
-    };
-  }
-
   it("keeps $$ as written: Flisk writes it into Compose, which turns it into $ for the container's shell", () => {
     const { of, text } = container(
       [
