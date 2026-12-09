@@ -65,7 +65,7 @@ const CREDENTIAL_NAME =
   /PASS|SECRET|TOKEN|KEY|PRIVATE|CREDENTIAL|AUTH|HMAC|SALT|CERT|SESSION|COOKIE/i;
 
 /** A Compose `${VAR}` reference with no default, which a fresh clone must supply. */
-const BARE_COMPOSE_REFERENCE = /\$\{[A-Za-z_][A-Za-z0-9_]*\}/;
+const BARE_COMPOSE_REFERENCE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
 
 /** Query parameters that carry a credential (`?token=`, `?api_key=`, `&sig=`); `authSource` and the like do not. */
 const CREDENTIAL_QUERY =
@@ -268,17 +268,22 @@ export function planWrites(plan: ImportPlan, force: boolean): WritePlan {
     // secret-looking name is injected from the gitignored .env, which gets a literal secret-looking value.
     const validNames = service.envKeys.filter((key) => ENV_NAME.test(key));
     const env: Record<string, string> = {};
+    const requiredReferences = new Set<string>();
     for (const key of validNames) {
       const literal = service.env[key];
       const reference = service.envRefs[key];
       if (literal === undefined && reference !== undefined) {
         // A pure expression is committed unless a credential-named key reads a bare `${VAR}`: that value is not
-        // in the Compose file, so the service must require it. A mixed expression is committed only when the literal
-        // text left after taking the expressions out could not be a credential
-        // (`mongodb://${USER}:${PASSWORD:-x}@db/app` can).
+        // in the Compose file, so the service must require it. An alias keeps the expression so the container key
+        // is filled from the referenced variable. A mixed expression is committed only when the literal text left
+        // after taking the expressions out could not be a credential (`mongodb://${USER}:${PASSWORD:-x}@db/app` can).
         const text = composeTemplateText(reference) ?? "";
-        const missingSecret = CREDENTIAL_NAME.test(key) && BARE_COMPOSE_REFERENCE.test(reference);
-        if (
+        const bareReference = BARE_COMPOSE_REFERENCE.exec(reference)?.[1];
+        const missingSecret = CREDENTIAL_NAME.test(key) && bareReference !== undefined;
+        if (missingSecret && bareReference !== key) {
+          env[key] = reference;
+          requiredReferences.add(bareReference as string);
+        } else if (
           !missingSecret &&
           (isComposeExpression(reference) || (!CREDENTIAL_NAME.test(key) && !looksSecret(text)))
         )
@@ -298,10 +303,12 @@ export function planWrites(plan: ImportPlan, force: boolean): WritePlan {
             .map((m) => m[1] as string),
         ),
       ),
-    ].filter((name) => !envKept.has(name) && !(name in envAdd));
+    ].filter((name) => !requiredReferences.has(name) && !envKept.has(name) && !(name in envAdd));
     if (referenced.length)
       notes.push(`env reads ${referenced.join(", ")} from the project .env; add them there`);
-    const secretNames = validNames.filter((key) => !(key in env));
+    const secretNames = [
+      ...new Set([...validNames.filter((key) => !(key in env)), ...requiredReferences]),
+    ];
     const skippedNames = service.envKeys.filter((key) => !ENV_NAME.test(key));
     if (skippedNames.length)
       notes.push(

@@ -189,7 +189,7 @@ describe("root Compose import", () => {
           healthcheck: ["curl","-f","http://localhost:5000/health"] (interval 5s, timeout 3s, retries 12, start period 10s)
           depends:   db (service_healthy)
           profiles:  seed
-          env:       APP_ORIGIN, SECRET_TOKEN (committed params: APP_ORIGIN; required secrets: SECRET_TOKEN)
+          env:       APP_ORIGIN, SECRET_TOKEN (committed params: APP_ORIGIN, SECRET_TOKEN)
           write:     services/shop/vote/service.json  [create]
           note:      healthCheck.command ["curl","-f","http://localhost:5000/health"] is kept as Compose wrote it; Flisk probes with it instead of /health
           note:      published on 127.0.0.1 only: 9229->9229/tcp
@@ -852,6 +852,27 @@ describe("environment from Compose", () => {
     expect(worker.secrets).toEqual({ required: ["DB_PASSWORD"] });
     expect(writes.env.add).not.toHaveProperty("POSTGRES_PASSWORD");
     expect(readFileSync(join(root, ".env"), "utf8")).toBe("EXISTING=1\n");
+  });
+
+  it("requires the referenced variable for an aliased credential and keeps nested fallbacks", () => {
+    tree({
+      "docker-compose.yml": [
+        "services:",
+        "  db:",
+        "    image: postgres:16",
+        "    environment:",
+        "      POSTGRES_PASSWORD: ${DB_PASSWORD}",
+        "      NESTED_PASSWORD: ${NESTED_PASSWORD:-${FALLBACK_PASSWORD}}",
+        "",
+      ].join("\n"),
+    });
+    const writes = planWrites(buildPlan(root), false);
+    const db = writes.items.find((i) => i.service.name === "db")?.manifest;
+    expect(db?.env).toEqual({
+      POSTGRES_PASSWORD: "${DB_PASSWORD}",
+      NESTED_PASSWORD: "${NESTED_PASSWORD:-${FALLBACK_PASSWORD}}",
+    });
+    expect(db?.secrets).toEqual({ required: ["DB_PASSWORD"] });
   });
 
   it("names a value it could not copy", () => {
