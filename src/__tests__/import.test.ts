@@ -1000,6 +1000,98 @@ describe("environment from Compose", () => {
     },
   );
 
+  it.each([
+    {
+      label: "the literal service first",
+      literalService: "api",
+      referenceService: "db",
+      projectEnv: false,
+    },
+    {
+      label: "the referencing service first",
+      literalService: "web",
+      referenceService: "db",
+      projectEnv: false,
+    },
+    {
+      label: "an existing project value",
+      literalService: "api",
+      referenceService: "db",
+      projectEnv: true,
+    },
+  ])(
+    "does not supply an unbraced cross-service project reference from a container literal with $label",
+    ({ literalService, referenceService, projectEnv }) => {
+      const literalBlock = [
+        `  ${literalService}:`,
+        "    image: busybox:1",
+        "    environment:",
+        "      DB_PASSWORD: example-user:container-only@db",
+      ].join("\n");
+      const referenceBlock = [
+        `  ${referenceService}:`,
+        "    image: postgres:16",
+        "    environment:",
+        "      POSTGRES_PASSWORD: $DB_PASSWORD",
+      ].join("\n");
+      tree({
+        "docker-compose.yml": ["services:", literalBlock, referenceBlock, ""].join("\n"),
+        ...(projectEnv ? { ".env": "DB_PASSWORD=project-only\n" } : {}),
+      });
+      const writes = planWrites(buildPlan(root), false);
+      expect(writes.items.map((item) => item.service.name)).toEqual(
+        [literalService, referenceService].sort(),
+      );
+      const literal = writes.items.find((i) => i.service.name === literalService);
+      const reference = writes.items.find((i) => i.service.name === referenceService);
+      expect(literal?.manifest.secrets).toEqual({ required: ["DB_PASSWORD"] });
+      expect(reference?.manifest.env).toEqual({ POSTGRES_PASSWORD: "$DB_PASSWORD" });
+      expect(reference?.manifest.secrets).toEqual({ required: ["DB_PASSWORD"] });
+      expect(writes.env.add).not.toHaveProperty("DB_PASSWORD");
+      const missing =
+        "no literal value in docker-compose.yml for DB_PASSWORD; add it to the project .env";
+      const collision =
+        "container literal not copied for DB_PASSWORD: Compose interpolation reads the project .env, not container environment; add the project value there";
+      if (projectEnv) {
+        expect(reference?.notes).not.toContain(missing);
+        expect(literal?.notes).not.toContain(collision);
+      } else {
+        expect(reference?.notes).toContain(missing);
+        expect(literal?.notes).toContain(collision);
+      }
+      applyWrites(writes);
+      if (projectEnv)
+        expect(readFileSync(join(root, ".env"), "utf8")).toBe("DB_PASSWORD=project-only\n");
+      else expect(existsSync(join(root, ".env"))).toBe(false);
+    },
+  );
+
+  it("treats an escaped unbraced reference as container text, not project interpolation", () => {
+    tree({
+      "docker-compose.yml": [
+        "services:",
+        "  api:",
+        "    image: busybox:1",
+        "    environment:",
+        "      DB_PASSWORD: example-user:container-only@db",
+        "  db:",
+        "    image: postgres:16",
+        "    environment:",
+        "      POSTGRES_PASSWORD: $$DB_PASSWORD",
+        "",
+      ].join("\n"),
+    });
+    const writes = planWrites(buildPlan(root), false);
+    const literal = writes.items.find((i) => i.service.name === "api");
+    const escaped = writes.items.find((i) => i.service.name === "db");
+    expect(escaped?.manifest.env).toEqual({ POSTGRES_PASSWORD: "$$DB_PASSWORD" });
+    expect(escaped?.manifest).not.toHaveProperty("secrets");
+    expect(writes.env.add).toHaveProperty("DB_PASSWORD", "example-user:container-only@db");
+    expect(literal?.notes).not.toContain(
+      "container literal not copied for DB_PASSWORD: Compose interpolation reads the project .env, not container environment; add the project value there",
+    );
+  });
+
   it("names a value it could not copy", () => {
     tree({ "docker-compose.yml": compose });
     const writes = planWrites(buildPlan(root), false);
@@ -1964,7 +2056,7 @@ describe("env values that mix Compose expressions with literal text", () => {
         '      SERVER_NAME: "${SERVER_NAME:-localhost, :443}, php:80"',
         '      DATABASE_URL: "postgres://app:${DB_PASSWORD}@database:5432/app"',
         '      API_TOKEN: "tok-${SUFFIX}"',
-        '      BAD: "x$Y${Z}"',
+        '      BAD: "x${Z"',
         '      MONGODB_CONNECTIONSTRING: "mongodb://${U:-app}:${P:-${ROOT:-changeme}}@mongodb:27017/eddi?authSource=eddi"',
         '      HOOK_URL: "https://x.example.com/${PATH_PART}?token=abc"',
       ].join("\n"),

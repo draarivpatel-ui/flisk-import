@@ -64,23 +64,36 @@ const ENV_NAME = /^[A-Z_][A-Z0-9_]*$/;
 const CREDENTIAL_NAME =
   /PASS|SECRET|TOKEN|KEY|PRIVATE|CREDENTIAL|AUTH|HMAC|SALT|CERT|SESSION|COOKIE/i;
 
-/** A Compose `${VAR}` reference with no default, which a fresh clone must supply. */
-const BARE_COMPOSE_REFERENCE = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+/** A Compose `$VAR` or `${VAR}` reference with no default, which a fresh clone must supply. */
+const BARE_COMPOSE_REFERENCE = /^\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))$/;
 
-/** Every variable name a Compose env value references, nested defaults included. */
-function composeReferenceNames(value: string): string[] {
-  const names: string[] = [];
+interface ComposeReference {
+  name: string;
+  hasDefault: boolean;
+}
+
+/** Every variable a Compose env value references, nested defaults included; escaped `$$` text is skipped. */
+function composeReferences(value: string): ComposeReference[] {
+  const references: ComposeReference[] = [];
   for (let i = 0; i < value.length; i++) {
     if (value[i] !== "$") continue;
     if (value[i + 1] === "$") {
       i++;
       continue;
     }
-    if (value[i + 1] !== "{") continue;
-    const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(value.slice(i + 2))?.[0];
-    if (name) names.push(name);
+    const braced = value[i + 1] === "{";
+    const start = braced ? i + 2 : i + 1;
+    const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(value.slice(start))?.[0];
+    if (!name) continue;
+    const afterName = value.slice(start + name.length);
+    references.push({ name, hasDefault: braced && /^:?-/.test(afterName) });
   }
-  return names;
+  return references;
+}
+
+/** Every variable name a Compose env value references, nested defaults included. */
+function composeReferenceNames(value: string): string[] {
+  return composeReferences(value).map((reference) => reference.name);
 }
 
 /** Query parameters that carry a credential (`?token=`, `?api_key=`, `&sig=`); `authSource` and the like do not. */
@@ -301,7 +314,8 @@ export function planWrites(plan: ImportPlan, force: boolean): WritePlan {
         // is filled from the referenced variable. A mixed expression is committed only when the literal text left
         // after taking the expressions out could not be a credential (`mongodb://${USER}:${PASSWORD:-x}@db/app` can).
         const text = composeTemplateText(reference) ?? "";
-        const bareReference = BARE_COMPOSE_REFERENCE.exec(reference)?.[1];
+        const bareReferenceMatch = BARE_COMPOSE_REFERENCE.exec(reference);
+        const bareReference = bareReferenceMatch?.[1] ?? bareReferenceMatch?.[2];
         const missingSecret = CREDENTIAL_NAME.test(key) && bareReference !== undefined;
         if (missingSecret && bareReference !== key) {
           env[key] = reference;
@@ -326,9 +340,9 @@ export function planWrites(plan: ImportPlan, force: boolean): WritePlan {
     const referenced = [
       ...new Set(
         Object.values(env).flatMap((value) =>
-          [...value.matchAll(/\$\{([A-Za-z_][A-Za-z0-9_]*)(:?-)?/g)]
-            .filter((m) => !m[2])
-            .map((m) => m[1] as string),
+          composeReferences(value)
+            .filter((reference) => !reference.hasDefault)
+            .map((reference) => reference.name),
         ),
       ),
     ].filter((name) => !requiredReferences.has(name) && !envKept.has(name) && !(name in envAdd));
