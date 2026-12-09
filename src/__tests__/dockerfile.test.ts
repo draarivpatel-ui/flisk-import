@@ -177,6 +177,36 @@ describe("dockerfile detector", () => {
     expect(cleared.candidates[0]?.port).toBeUndefined();
   });
 
+  it("clears inherited CMD when a stage overrides ENTRYPOINT", () => {
+    const result = parseDockerfile([
+      "FROM alpine AS base",
+      'CMD ["old"]',
+      "FROM base AS child",
+      'ENTRYPOINT ["echo"]',
+      "FROM child",
+      "",
+    ]);
+
+    expect(result.candidates[0]?.command).toBe("echo");
+  });
+
+  it.each([true, false])(
+    "keeps a current-stage CMD when it comes before ENTRYPOINT %s",
+    (cmdFirst) => {
+      const cmd = 'CMD ["new value"]';
+      const entrypoint = 'ENTRYPOINT ["echo"]';
+      const result = parseDockerfile([
+        "FROM alpine AS base",
+        'CMD ["old"]',
+        "FROM base",
+        ...(cmdFirst ? [cmd, entrypoint] : [entrypoint, cmd]),
+        "",
+      ]);
+
+      expect(result.candidates[0]?.command).toBe("echo 'new value'");
+    },
+  );
+
   it("resets ENTRYPOINT on each FROM so an earlier stage is not prepended", () => {
     const result = parseDockerfile([
       "FROM node:22 AS builder",

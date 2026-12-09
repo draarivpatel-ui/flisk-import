@@ -86,6 +86,7 @@ registerDetector({
     let ports: number[] = [];
     let entrypoint: DockerfileCommand | undefined;
     let cmd: DockerfileCommand | undefined;
+    let cmdSetInStage = false;
     type StageConfig = {
       ports: number[];
       entrypoint: DockerfileCommand | undefined;
@@ -112,6 +113,7 @@ registerDetector({
           skips = [];
           entrypoint = inherited?.entrypoint;
           cmd = inherited?.cmd;
+          cmdSetInStage = false;
           saveStage();
           break;
         }
@@ -134,9 +136,11 @@ registerDetector({
           break;
         case "ENTRYPOINT":
           entrypoint = parseCommand(args);
+          if (!cmdSetInStage) cmd = undefined;
           break;
         case "CMD":
           cmd = parseCommand(args);
+          cmdSetInStage = true;
           break;
       }
       saveStage();
