@@ -282,7 +282,12 @@ export function planWrites(plan: ImportPlan, force: boolean): WritePlan {
         const missingSecret = CREDENTIAL_NAME.test(key) && bareReference !== undefined;
         if (missingSecret && bareReference !== key) {
           env[key] = reference;
-          requiredReferences.add(bareReference as string);
+          if (ENV_NAME.test(bareReference as string))
+            requiredReferences.add(bareReference as string);
+          else
+            notes.push(
+              `referenced environment name ${bareReference} cannot be required as a secret (Flisk accepts A-Z, 0-9 and _); the env mapping is kept`,
+            );
         } else if (
           !missingSecret &&
           (isComposeExpression(reference) || (!CREDENTIAL_NAME.test(key) && !looksSecret(text)))
@@ -316,7 +321,7 @@ export function planWrites(plan: ImportPlan, force: boolean): WritePlan {
       );
     const missing: string[] = [];
     for (const key of secretNames) {
-      const value = service.env[key];
+      const value = requiredReferences.has(key) ? undefined : service.env[key];
       if (envKept.has(key) || key in envAdd) continue;
       if (value === undefined) missing.push(key);
       else envAdd[key] = value;

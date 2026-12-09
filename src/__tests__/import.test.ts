@@ -875,6 +875,65 @@ describe("environment from Compose", () => {
     expect(db?.secrets).toEqual({ required: ["DB_PASSWORD"] });
   });
 
+  it.each(["db_password", "Db_PASSWORD"])(
+    "keeps an aliased credential mapping without requiring unsupported name %s",
+    (name) => {
+      tree({
+        "docker-compose.yml": [
+          "services:",
+          "  db:",
+          "    image: postgres:16",
+          "    environment:",
+          `      POSTGRES_PASSWORD: \${${name}}`,
+          "",
+        ].join("\n"),
+      });
+      const writes = planWrites(buildPlan(root), false);
+      const db = writes.items.find((i) => i.service.name === "db");
+      expect(db?.manifest.env).toEqual({ POSTGRES_PASSWORD: `\${${name}}` });
+      expect(db?.manifest).not.toHaveProperty("secrets");
+      expect(writes.env.add).not.toHaveProperty(name);
+      expect(db?.notes).toContain(
+        `referenced environment name ${name} cannot be required as a secret (Flisk accepts A-Z, 0-9 and _); the env mapping is kept`,
+      );
+      expect(db?.notes).toContain(`env reads ${name} from the project .env; add them there`);
+    },
+  );
+
+  it.each([false, true])(
+    "does not resolve an aliased credential from a sibling container literal with project env present %s",
+    (hasProjectEnv) => {
+      tree({
+        "docker-compose.yml": [
+          "services:",
+          "  db:",
+          "    image: postgres:16",
+          "    environment:",
+          "      POSTGRES_PASSWORD: ${DB_PASSWORD}",
+          "      DB_PASSWORD: container-only",
+          "",
+        ].join("\n"),
+        ...(hasProjectEnv ? { ".env": "DB_PASSWORD=project-only\n" } : {}),
+      });
+      const writes = planWrites(buildPlan(root), false);
+      const db = writes.items.find((i) => i.service.name === "db");
+      expect(db?.manifest.env).toEqual({
+        POSTGRES_PASSWORD: "${DB_PASSWORD}",
+        DB_PASSWORD: "container-only",
+      });
+      expect(db?.manifest.secrets).toEqual({ required: ["DB_PASSWORD"] });
+      expect(writes.env.add).not.toHaveProperty("DB_PASSWORD");
+      const missing =
+        "no literal value in docker-compose.yml for DB_PASSWORD; add it to the project .env";
+      if (hasProjectEnv) expect(db?.notes).not.toContain(missing);
+      else expect(db?.notes).toContain(missing);
+      applyWrites(writes);
+      if (hasProjectEnv)
+        expect(readFileSync(join(root, ".env"), "utf8")).toBe("DB_PASSWORD=project-only\n");
+      else expect(existsSync(join(root, ".env"))).toBe(false);
+    },
+  );
+
   it("names a value it could not copy", () => {
     tree({ "docker-compose.yml": compose });
     const writes = planWrites(buildPlan(root), false);
