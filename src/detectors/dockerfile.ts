@@ -41,8 +41,13 @@ function parseCommand(args: string): DockerfileCommand {
   return { form: "shell", text: args };
 }
 
+function shellQuote(arg: string, force = false): string {
+  if (!force && /^[A-Za-z0-9_./:@%+=,-]+$/.test(arg)) return arg;
+  return `'${arg.replaceAll("'", `'\\''`)}'`;
+}
+
 function execToString(argv: string[]): string {
-  return argv.join(" ");
+  return argv.map((arg) => shellQuote(arg)).join(" ");
 }
 
 function commandToString(command: DockerfileCommand): string {
@@ -65,7 +70,10 @@ function combinedCommand(
   if (entrypoint.form === "shell") return entrypoint.text || undefined;
   if (!cmd) return execToString(entrypoint.argv) || undefined;
   if (cmd.form === "exec") return execToString([...entrypoint.argv, ...cmd.argv]) || undefined;
-  return execToString([...entrypoint.argv, "/bin/sh", "-c", cmd.text]) || undefined;
+  return (
+    `${execToString([...entrypoint.argv, "/bin/sh", "-c"])} ${shellQuote(cmd.text, true)}` ||
+    undefined
+  );
 }
 
 registerDetector({
@@ -78,16 +86,35 @@ registerDetector({
     let ports: number[] = [];
     let entrypoint: DockerfileCommand | undefined;
     let cmd: DockerfileCommand | undefined;
+    type StageConfig = {
+      ports: number[];
+      entrypoint: DockerfileCommand | undefined;
+      cmd: DockerfileCommand | undefined;
+    };
+    const stages = new Map<string, StageConfig>();
+    let currentStage: string | undefined;
+    const saveStage = () => {
+      if (currentStage) stages.set(currentStage, { ports: [...ports], entrypoint, cmd });
+    };
     for (const ins of instructions(readFileSync(absPath, "utf8"))) {
-      const [keyword = "", ...rest] = ins.text.split(/\s+/);
-      const args = rest.join(" ");
+      const parts = /^(\S+)\s*(.*)$/.exec(ins.text);
+      const keyword = parts?.[1] ?? "";
+      const args = parts?.[2] ?? "";
+      const rest = args ? args.split(/\s+/) : [];
       switch (keyword.toUpperCase()) {
-        case "FROM":
-          ports = [];
+        case "FROM": {
+          const tokens = rest;
+          const reference = tokens.find((token) => !token.startsWith("--"));
+          const asIndex = tokens.findIndex((token) => token.toUpperCase() === "AS");
+          currentStage = asIndex >= 0 ? tokens[asIndex + 1] : undefined;
+          const inherited = reference ? stages.get(reference) : undefined;
+          ports = inherited ? [...inherited.ports] : [];
           skips = [];
-          entrypoint = undefined;
-          cmd = undefined;
+          entrypoint = inherited?.entrypoint;
+          cmd = inherited?.cmd;
+          saveStage();
           break;
+        }
         case "EXPOSE":
           for (const token of rest) {
             if (!token) continue;
@@ -112,6 +139,7 @@ registerDetector({
           cmd = parseCommand(args);
           break;
       }
+      saveStage();
     }
     const distinct = [...new Set(ports)];
     if (distinct.length > 1) {

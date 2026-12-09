@@ -129,7 +129,52 @@ describe("dockerfile detector", () => {
       "",
     ]);
 
-    expect(result.candidates[0]?.command).toBe("node /bin/sh -c server.js --watch");
+    expect(result.candidates[0]?.command).toBe("node /bin/sh -c 'server.js --watch'");
+  });
+
+  it("quotes exec arguments so Docker argument boundaries survive spaces and shell metacharacters", () => {
+    const result = parseDockerfile([
+      "FROM node:22-alpine",
+      'ENTRYPOINT ["node"]',
+      'CMD ["my app.js", "echo hi; rm -rf /", "it\'s", "plain"]',
+      "",
+    ]);
+
+    expect(result.candidates[0]?.command).toBe(
+      "node 'my app.js' 'echo hi; rm -rf /' 'it'\\''s' plain",
+    );
+  });
+
+  it("keeps whitespace inside quoted shell instructions as written", () => {
+    const result = parseDockerfile(["FROM node:22-alpine", "ENTRYPOINT printf '%s'  'a  b'", ""]);
+
+    expect(result.candidates[0]?.command).toBe("printf '%s'  'a  b'");
+  });
+
+  it("inherits image configuration from a named stage and clears it for an unrelated image", () => {
+    const inherited = parseDockerfile([
+      "FROM node:22-alpine AS base",
+      'ENTRYPOINT ["node"]',
+      'CMD ["my app.js"]',
+      "EXPOSE 4000",
+      "FROM base",
+      "",
+    ]);
+    expect(inherited.candidates[0]).toMatchObject({
+      port: 4000,
+      command: "node 'my app.js'",
+    });
+
+    const cleared = parseDockerfile([
+      "FROM node:22-alpine AS base",
+      'ENTRYPOINT ["node"]',
+      'CMD ["my app.js"]',
+      "EXPOSE 4000",
+      "FROM nginx",
+      "",
+    ]);
+    expect(cleared.candidates[0]?.command).toBeUndefined();
+    expect(cleared.candidates[0]?.port).toBeUndefined();
   });
 
   it("resets ENTRYPOINT on each FROM so an earlier stage is not prepended", () => {
