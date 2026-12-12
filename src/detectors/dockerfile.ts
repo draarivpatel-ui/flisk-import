@@ -25,9 +25,13 @@ function instructions(text: string): { line: number; text: string }[] {
   return out;
 }
 
-type DockerfileCommand = { form: "exec"; argv: string[] } | { form: "shell"; text: string };
+const DEFAULT_SHELL = ["/bin/sh", "-c"];
 
-function parseCommand(args: string): DockerfileCommand {
+type DockerfileCommand =
+  | { form: "exec"; argv: string[] }
+  | { form: "shell"; text: string; shell: string[] };
+
+function parseCommand(args: string, shell: string[]): DockerfileCommand {
   if (args.startsWith("[")) {
     try {
       const parsed = JSON.parse(args);
@@ -38,7 +42,7 @@ function parseCommand(args: string): DockerfileCommand {
       // not exec form after all: fall through and keep the text
     }
   }
-  return { form: "shell", text: args };
+  return { form: "shell", text: args, shell: [...shell] };
 }
 
 function shellQuote(arg: string, force = false): string {
@@ -56,8 +60,8 @@ function commandToString(command: DockerfileCommand): string {
 
 /**
  * The command Docker runs, in the text form the detector already uses for CMD. Docker appends CMD
- * to an exec ENTRYPOINT. A shell CMD becomes a `/bin/sh -c` argument in that append. A shell
- * ENTRYPOINT already runs through the shell, so Docker does not use CMD with it.
+ * to an exec ENTRYPOINT. A shell CMD becomes an argument of the shell active when that CMD was
+ * defined. A shell ENTRYPOINT already runs through the shell, so Docker does not use CMD with it.
  */
 function combinedCommand(
   entrypoint: DockerfileCommand | undefined,
@@ -70,10 +74,7 @@ function combinedCommand(
   if (entrypoint.form === "shell") return entrypoint.text || undefined;
   if (!cmd) return execToString(entrypoint.argv) || undefined;
   if (cmd.form === "exec") return execToString([...entrypoint.argv, ...cmd.argv]) || undefined;
-  return (
-    `${execToString([...entrypoint.argv, "/bin/sh", "-c"])} ${shellQuote(cmd.text, true)}` ||
-    undefined
-  );
+  return `${execToString([...entrypoint.argv, ...cmd.shell])} ${shellQuote(cmd.text, true)}`;
 }
 
 registerDetector({
@@ -87,18 +88,22 @@ registerDetector({
     let entrypoint: DockerfileCommand | undefined;
     let cmd: DockerfileCommand | undefined;
     let cmdSetInStage = false;
+    let shell = [...DEFAULT_SHELL];
     type StageConfig = {
       ports: number[];
       entrypoint: DockerfileCommand | undefined;
       cmd: DockerfileCommand | undefined;
+      shell: string[];
     };
     const stages = new Map<string, StageConfig>();
     let currentStage: string | undefined;
     const saveStage = () => {
-      if (currentStage) stages.set(currentStage, { ports: [...ports], entrypoint, cmd });
+      if (currentStage) {
+        stages.set(currentStage, { ports: [...ports], entrypoint, cmd, shell: [...shell] });
+      }
     };
     for (const ins of instructions(readFileSync(absPath, "utf8"))) {
-      const parts = /^(\S+)\s*(.*)$/.exec(ins.text);
+      const parts = /^(\S+)(?:\s+(.*))?$/.exec(ins.text);
       const keyword = parts?.[1] ?? "";
       const args = parts?.[2] ?? "";
       const rest = args ? args.split(/\s+/) : [];
@@ -107,13 +112,14 @@ registerDetector({
           const tokens = rest;
           const reference = tokens.find((token) => !token.startsWith("--"));
           const asIndex = tokens.findIndex((token) => token.toUpperCase() === "AS");
-          currentStage = asIndex >= 0 ? tokens[asIndex + 1] : undefined;
-          const inherited = reference ? stages.get(reference) : undefined;
+          currentStage = asIndex >= 0 ? tokens[asIndex + 1]?.toLowerCase() : undefined;
+          const inherited = reference ? stages.get(reference.toLowerCase()) : undefined;
           ports = inherited ? [...inherited.ports] : [];
           skips = [];
           entrypoint = inherited?.entrypoint;
           cmd = inherited?.cmd;
           cmdSetInStage = false;
+          shell = inherited ? [...inherited.shell] : [...DEFAULT_SHELL];
           saveStage();
           break;
         }
@@ -134,12 +140,17 @@ registerDetector({
             }
           }
           break;
+        case "SHELL": {
+          const parsed = parseCommand(args, shell);
+          if (parsed.form === "exec" && parsed.argv.length > 0) shell = [...parsed.argv];
+          break;
+        }
         case "ENTRYPOINT":
-          entrypoint = parseCommand(args);
+          entrypoint = parseCommand(args, shell);
           if (!cmdSetInStage) cmd = undefined;
           break;
         case "CMD":
-          cmd = parseCommand(args);
+          cmd = parseCommand(args, shell);
           cmdSetInStage = true;
           break;
       }

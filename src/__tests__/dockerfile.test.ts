@@ -132,6 +132,53 @@ describe("dockerfile detector", () => {
     expect(result.candidates[0]?.command).toBe("node /bin/sh -c 'server.js --watch'");
   });
 
+  it("uses the active SHELL for a shell CMD appended to an exec ENTRYPOINT", () => {
+    const result = parseDockerfile([
+      "FROM node:22-alpine",
+      'SHELL ["/bin/bash", "-c"]',
+      'ENTRYPOINT ["node"]',
+      "CMD echo hi",
+      "",
+    ]);
+
+    expect(result.candidates[0]?.command).toBe("node /bin/bash -c 'echo hi'");
+  });
+
+  it("keeps the shell captured when CMD is defined", () => {
+    const result = parseDockerfile([
+      "FROM node:22-alpine",
+      'SHELL ["/bin/bash", "-c"]',
+      "CMD echo hi",
+      'SHELL ["/bin/sh", "-c"]',
+      'ENTRYPOINT ["node"]',
+      "",
+    ]);
+
+    expect(result.candidates[0]?.command).toBe("node /bin/bash -c 'echo hi'");
+  });
+
+  it("preserves the shell captured with CMD across named-stage inheritance", () => {
+    const inheritedCmd = parseDockerfile([
+      "FROM node:22-alpine AS base",
+      'SHELL ["/bin/bash", "-c"]',
+      'ENTRYPOINT ["node"]',
+      "CMD echo hi",
+      "FROM base",
+      "",
+    ]);
+    expect(inheritedCmd.candidates[0]?.command).toBe("node /bin/bash -c 'echo hi'");
+
+    const inheritedShell = parseDockerfile([
+      "FROM node:22-alpine AS base",
+      'SHELL ["/bin/bash", "-c"]',
+      "FROM base",
+      'ENTRYPOINT ["node"]',
+      "CMD echo hi",
+      "",
+    ]);
+    expect(inheritedShell.candidates[0]?.command).toBe("node /bin/bash -c 'echo hi'");
+  });
+
   it("quotes exec arguments so Docker argument boundaries survive spaces and shell metacharacters", () => {
     const result = parseDockerfile([
       "FROM node:22-alpine",
@@ -161,6 +208,19 @@ describe("dockerfile detector", () => {
       "",
     ]);
     expect(inherited.candidates[0]).toMatchObject({
+      port: 4000,
+      command: "node 'my app.js'",
+    });
+
+    const mixedCase = parseDockerfile([
+      "FROM node:22-alpine AS Base",
+      'ENTRYPOINT ["node"]',
+      'CMD ["my app.js"]',
+      "EXPOSE 4000",
+      "FROM base",
+      "",
+    ]);
+    expect(mixedCase.candidates[0]).toMatchObject({
       port: 4000,
       command: "node 'my app.js'",
     });
