@@ -26,6 +26,37 @@ function parseDockerfile(lines: string[]) {
   return detector.parse(absPath, "Dockerfile");
 }
 
+const legacyWhitespaceCases: [string, string][] = [
+  ["horizontal tab", "\t"],
+  ["vertical tab", "\v"],
+  ["form feed", "\f"],
+  ["carriage return", "\r"],
+  ["nonbreaking space", "\u00a0"],
+  ["ogham space mark", "\u1680"],
+  ["en quad", "\u2000"],
+  ["em quad", "\u2001"],
+  ["en space", "\u2002"],
+  ["em space", "\u2003"],
+  ["three-per-em space", "\u2004"],
+  ["four-per-em space", "\u2005"],
+  ["six-per-em space", "\u2006"],
+  ["figure space", "\u2007"],
+  ["punctuation space", "\u2008"],
+  ["thin space", "\u2009"],
+  ["hair space", "\u200a"],
+  ["line separator", "\u2028"],
+  ["paragraph separator", "\u2029"],
+  ["narrow no-break space", "\u202f"],
+  ["medium mathematical space", "\u205f"],
+  ["ideographic space", "\u3000"],
+  ["zero width no-break space", "\ufeff"],
+];
+
+const argumentPaddingWhitespaceCases: [string, string][] = [
+  ...legacyWhitespaceCases,
+  ["next line", "\u0085"],
+];
+
 describe("dockerfile detector", () => {
   it("reports non-numeric EXPOSE in skips and plan output", () => {
     const result = parseDockerfile([
@@ -121,26 +152,42 @@ describe("dockerfile detector", () => {
     expect(result.candidates[0]?.command).toBe("node server.js --watch");
   });
 
+  it.each(legacyWhitespaceCases)(
+    "recognizes %s between an instruction keyword and its arguments",
+    (_name, separator) => {
+      const result = parseDockerfile(["FROM node:22-alpine", `CMD${separator}node server.js`, ""]);
+
+      expect(result.candidates[0]?.command).toBe("node server.js");
+    },
+  );
+
+  it.each(argumentPaddingWhitespaceCases)(
+    "recognizes %s after an ASCII separator before an exec-form CMD",
+    (_name, padding) => {
+      const result = parseDockerfile([
+        "FROM node:22-alpine",
+        `CMD ${padding}["node", "server.js"]`,
+        "",
+      ]);
+
+      expect(result.candidates[0]?.command).toBe("node server.js");
+    },
+  );
+
   it.each([
-    ["vertical tab", "\v"],
-    ["form feed", "\f"],
-    ["carriage return", "\r"],
-  ])("recognizes %s between an instruction keyword and its arguments", (_name, separator) => {
-    const result = parseDockerfile(["FROM node:22-alpine", `CMD${separator}node server.js`, ""]);
+    ["leading edge", '\u0085CMD ["node", "server.js"]'],
+    ["trailing edge", 'CMD ["node", "server.js"]\u0085'],
+    ["outer edges", '\u0085CMD ["node", "server.js"]\u0085'],
+  ])("trims U+0085 at the %s", (_name, instruction) => {
+    const result = parseDockerfile(["FROM node:22-alpine", instruction, ""]);
 
     expect(result.candidates[0]?.command).toBe("node server.js");
   });
 
-  it("recognizes a nonbreaking space between an instruction keyword and its arguments", () => {
-    const result = parseDockerfile(["FROM node:22-alpine", "CMD\u00a0node server.js", ""]);
+  it("does not treat U+0085 alone as a keyword separator", () => {
+    const result = parseDockerfile(["FROM node:22-alpine", 'CMD\u0085["node", "server.js"]', ""]);
 
-    expect(result.candidates[0]?.command).toBe("node server.js");
-  });
-
-  it("recognizes a nonbreaking space before an exec-form CMD", () => {
-    const result = parseDockerfile(["FROM node:22-alpine", 'CMD \u00a0["node", "server.js"]', ""]);
-
-    expect(result.candidates[0]?.command).toBe("node server.js");
+    expect(result.candidates[0]?.command).toBeUndefined();
   });
 
   it("passes a shell CMD to an exec ENTRYPOINT through the shell Docker adds", () => {

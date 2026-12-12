@@ -8,13 +8,13 @@ function instructions(text: string): { line: number; text: string }[] {
   const out: { line: number; text: string }[] = [];
   let pending: { line: number; text: string } | null = null;
   text.split(/\r?\n/).forEach((raw, index) => {
-    const trimmed = raw.trim();
+    const trimmed = trimInstructionEdges(raw);
     if (!pending && (trimmed === "" || trimmed.startsWith("#"))) return;
     if (pending && trimmed.startsWith("#")) return;
     const continued = trimmed.endsWith("\\");
-    const piece = continued ? trimmed.slice(0, -1).trim() : trimmed;
+    const piece = continued ? trimInstructionEdges(trimmed.slice(0, -1)) : trimmed;
     pending = pending
-      ? { line: pending.line, text: `${pending.text} ${piece}`.trim() }
+      ? { line: pending.line, text: trimInstructionEdges(`${pending.text} ${piece}`) }
       : { line: index + 1, text: piece };
     if (!continued) {
       out.push(pending);
@@ -29,6 +29,18 @@ const DEFAULT_SHELL = ["/bin/sh", "-c"];
 
 function isInstructionWhitespace(char: string): boolean {
   return /\s/.test(char);
+}
+
+function isArgumentPaddingWhitespace(char: string): boolean {
+  return char === "\u0085" || isInstructionWhitespace(char);
+}
+
+function trimInstructionEdges(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && isArgumentPaddingWhitespace(text[start])) start += 1;
+  while (end > start && isArgumentPaddingWhitespace(text[end - 1])) end -= 1;
+  return text.slice(start, end);
 }
 
 type DockerfileCommand =
@@ -113,7 +125,7 @@ registerDetector({
       }
       const keyword = ins.text.slice(0, keywordEnd);
       let argsStart = keywordEnd;
-      while (argsStart < ins.text.length && isInstructionWhitespace(ins.text[argsStart])) {
+      while (argsStart < ins.text.length && isArgumentPaddingWhitespace(ins.text[argsStart])) {
         argsStart += 1;
       }
       const args = ins.text.slice(argsStart);
