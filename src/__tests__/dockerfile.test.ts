@@ -121,6 +121,16 @@ describe("dockerfile detector", () => {
     expect(result.candidates[0]?.command).toBe("node server.js --watch");
   });
 
+  it.each([
+    ["vertical tab", "\v"],
+    ["form feed", "\f"],
+    ["carriage return", "\r"],
+  ])("recognizes %s between an instruction keyword and its arguments", (_name, separator) => {
+    const result = parseDockerfile(["FROM node:22-alpine", `CMD${separator}node server.js`, ""]);
+
+    expect(result.candidates[0]?.command).toBe("node server.js");
+  });
+
   it("passes a shell CMD to an exec ENTRYPOINT through the shell Docker adds", () => {
     const result = parseDockerfile([
       "FROM node:22-alpine",

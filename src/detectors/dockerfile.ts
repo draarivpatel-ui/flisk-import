@@ -27,6 +27,10 @@ function instructions(text: string): { line: number; text: string }[] {
 
 const DEFAULT_SHELL = ["/bin/sh", "-c"];
 
+function isInstructionWhitespace(char: string): boolean {
+  return char === " " || char === "\t" || char === "\v" || char === "\f" || char === "\r";
+}
+
 type DockerfileCommand =
   | { form: "exec"; argv: string[] }
   | { form: "shell"; text: string; shell: string[] };
@@ -104,19 +108,12 @@ registerDetector({
     };
     for (const ins of instructions(readFileSync(absPath, "utf8"))) {
       let keywordEnd = 0;
-      while (
-        keywordEnd < ins.text.length &&
-        ins.text[keywordEnd] !== " " &&
-        ins.text[keywordEnd] !== "\t"
-      ) {
+      while (keywordEnd < ins.text.length && !isInstructionWhitespace(ins.text[keywordEnd])) {
         keywordEnd += 1;
       }
       const keyword = ins.text.slice(0, keywordEnd);
       let argsStart = keywordEnd;
-      while (
-        argsStart < ins.text.length &&
-        (ins.text[argsStart] === " " || ins.text[argsStart] === "\t")
-      ) {
+      while (argsStart < ins.text.length && isInstructionWhitespace(ins.text[argsStart])) {
         argsStart += 1;
       }
       const args = ins.text.slice(argsStart);
