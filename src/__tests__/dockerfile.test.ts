@@ -131,6 +131,18 @@ describe("dockerfile detector", () => {
     expect(result.candidates[0]?.command).toBe("node server.js");
   });
 
+  it("recognizes a nonbreaking space between an instruction keyword and its arguments", () => {
+    const result = parseDockerfile(["FROM node:22-alpine", "CMD\u00a0node server.js", ""]);
+
+    expect(result.candidates[0]?.command).toBe("node server.js");
+  });
+
+  it("recognizes a nonbreaking space before an exec-form CMD", () => {
+    const result = parseDockerfile(["FROM node:22-alpine", 'CMD \u00a0["node", "server.js"]', ""]);
+
+    expect(result.candidates[0]?.command).toBe("node server.js");
+  });
+
   it("passes a shell CMD to an exec ENTRYPOINT through the shell Docker adds", () => {
     const result = parseDockerfile([
       "FROM node:22-alpine",

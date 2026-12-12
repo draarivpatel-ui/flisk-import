@@ -28,7 +28,7 @@ function instructions(text: string): { line: number; text: string }[] {
 const DEFAULT_SHELL = ["/bin/sh", "-c"];
 
 function isInstructionWhitespace(char: string): boolean {
-  return char === " " || char === "\t" || char === "\v" || char === "\f" || char === "\r";
+  return /\s/.test(char);
 }
 
 type DockerfileCommand =
