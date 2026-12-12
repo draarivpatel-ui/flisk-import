@@ -103,9 +103,23 @@ registerDetector({
       }
     };
     for (const ins of instructions(readFileSync(absPath, "utf8"))) {
-      const parts = /^(\S+)(?:\s+(.*))?$/.exec(ins.text);
-      const keyword = parts?.[1] ?? "";
-      const args = parts?.[2] ?? "";
+      let keywordEnd = 0;
+      while (
+        keywordEnd < ins.text.length &&
+        ins.text[keywordEnd] !== " " &&
+        ins.text[keywordEnd] !== "\t"
+      ) {
+        keywordEnd += 1;
+      }
+      const keyword = ins.text.slice(0, keywordEnd);
+      let argsStart = keywordEnd;
+      while (
+        argsStart < ins.text.length &&
+        (ins.text[argsStart] === " " || ins.text[argsStart] === "\t")
+      ) {
+        argsStart += 1;
+      }
+      const args = ins.text.slice(argsStart);
       const rest = args ? args.split(/\s+/) : [];
       switch (keyword.toUpperCase()) {
         case "FROM": {
