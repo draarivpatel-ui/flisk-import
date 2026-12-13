@@ -135,7 +135,7 @@ describe("dockerfile detector", () => {
 
   it("imports a shell ENTRYPOINT with and without CMD as Docker runs it", () => {
     const withoutCmd = parseDockerfile(["FROM node:22-alpine", "ENTRYPOINT node server.js", ""]);
-    expect(withoutCmd.candidates[0]?.command).toBe("node server.js");
+    expect(withoutCmd.candidates[0]?.command).toBe("/bin/sh -c 'node server.js'");
 
     const withCmd = parseDockerfile([
       "FROM node:22-alpine",
@@ -143,7 +143,37 @@ describe("dockerfile detector", () => {
       'CMD ["server.js"]',
       "",
     ]);
-    expect(withCmd.candidates[0]?.command).toBe("node --trace-warnings");
+    expect(withCmd.candidates[0]?.command).toBe("/bin/sh -c 'node --trace-warnings'");
+  });
+
+  it.each([
+    { name: "without CMD", cmd: [] },
+    { name: "with CMD", cmd: ['CMD ["ignored"]'] },
+  ])("keeps the shell captured when ENTRYPOINT is defined $name", ({ cmd }) => {
+    const result = parseDockerfile([
+      "FROM node:22-alpine",
+      'SHELL ["/bin/bash", "-c"]',
+      "ENTRYPOINT echo hello",
+      'SHELL ["/bin/sh", "-c"]',
+      ...cmd,
+      "",
+    ]);
+
+    expect(result.candidates[0]?.command).toBe("/bin/bash -c 'echo hello'");
+  });
+
+  it("keeps an inherited shell ENTRYPOINT's interpreter when a child stage changes SHELL", () => {
+    const result = parseDockerfile([
+      "FROM node:22-alpine AS base",
+      'SHELL ["/bin/bash", "-c"]',
+      "ENTRYPOINT echo hello",
+      "FROM base",
+      'SHELL ["/bin/sh", "-c"]',
+      "CMD echo ignored",
+      "",
+    ]);
+
+    expect(result.candidates[0]?.command).toBe("/bin/bash -c 'echo hello'");
   });
 
   it("keeps a shell CMD as written when there is no ENTRYPOINT", () => {
@@ -190,62 +220,59 @@ describe("dockerfile detector", () => {
     expect(result.candidates[0]?.command).toBeUndefined();
   });
 
-  it("passes a shell CMD to an exec ENTRYPOINT through the shell Docker adds", () => {
-    const result = parseDockerfile([
-      "FROM node:22-alpine",
-      'ENTRYPOINT ["node"]',
-      "CMD server.js --watch",
-      "",
-    ]);
+  it.each([
+    {
+      name: "uses the default shell",
+      lines: ["FROM node:22-alpine", 'ENTRYPOINT ["node"]', "CMD server.js --watch"],
+      command: "node /bin/sh -c 'server.js --watch'",
+    },
+    {
+      name: "uses the active SHELL",
+      lines: [
+        "FROM node:22-alpine",
+        'SHELL ["/bin/bash", "-c"]',
+        'ENTRYPOINT ["node"]',
+        "CMD echo hi",
+      ],
+      command: "node /bin/bash -c 'echo hi'",
+    },
+    {
+      name: "keeps the shell captured at CMD definition",
+      lines: [
+        "FROM node:22-alpine",
+        'SHELL ["/bin/bash", "-c"]',
+        "CMD echo hi",
+        'SHELL ["/bin/sh", "-c"]',
+        'ENTRYPOINT ["node"]',
+      ],
+      command: "node /bin/bash -c 'echo hi'",
+    },
+    {
+      name: "keeps the shell captured by an inherited CMD",
+      lines: [
+        "FROM node:22-alpine AS base",
+        'SHELL ["/bin/bash", "-c"]',
+        'ENTRYPOINT ["node"]',
+        "CMD echo hi",
+        "FROM base",
+      ],
+      command: "node /bin/bash -c 'echo hi'",
+    },
+    {
+      name: "uses the inherited SHELL for a new CMD",
+      lines: [
+        "FROM node:22-alpine AS base",
+        'SHELL ["/bin/bash", "-c"]',
+        "FROM base",
+        'ENTRYPOINT ["node"]',
+        "CMD echo hi",
+      ],
+      command: "node /bin/bash -c 'echo hi'",
+    },
+  ])("shell CMD with exec ENTRYPOINT $name", ({ lines, command }) => {
+    const result = parseDockerfile([...lines, ""]);
 
-    expect(result.candidates[0]?.command).toBe("node /bin/sh -c 'server.js --watch'");
-  });
-
-  it("uses the active SHELL for a shell CMD appended to an exec ENTRYPOINT", () => {
-    const result = parseDockerfile([
-      "FROM node:22-alpine",
-      'SHELL ["/bin/bash", "-c"]',
-      'ENTRYPOINT ["node"]',
-      "CMD echo hi",
-      "",
-    ]);
-
-    expect(result.candidates[0]?.command).toBe("node /bin/bash -c 'echo hi'");
-  });
-
-  it("keeps the shell captured when CMD is defined", () => {
-    const result = parseDockerfile([
-      "FROM node:22-alpine",
-      'SHELL ["/bin/bash", "-c"]',
-      "CMD echo hi",
-      'SHELL ["/bin/sh", "-c"]',
-      'ENTRYPOINT ["node"]',
-      "",
-    ]);
-
-    expect(result.candidates[0]?.command).toBe("node /bin/bash -c 'echo hi'");
-  });
-
-  it("preserves the shell captured with CMD across named-stage inheritance", () => {
-    const inheritedCmd = parseDockerfile([
-      "FROM node:22-alpine AS base",
-      'SHELL ["/bin/bash", "-c"]',
-      'ENTRYPOINT ["node"]',
-      "CMD echo hi",
-      "FROM base",
-      "",
-    ]);
-    expect(inheritedCmd.candidates[0]?.command).toBe("node /bin/bash -c 'echo hi'");
-
-    const inheritedShell = parseDockerfile([
-      "FROM node:22-alpine AS base",
-      'SHELL ["/bin/bash", "-c"]',
-      "FROM base",
-      'ENTRYPOINT ["node"]',
-      "CMD echo hi",
-      "",
-    ]);
-    expect(inheritedShell.candidates[0]?.command).toBe("node /bin/bash -c 'echo hi'");
+    expect(result.candidates[0]?.command).toBe(command);
   });
 
   it("quotes exec arguments so Docker argument boundaries survive spaces and shell metacharacters", () => {
@@ -264,7 +291,7 @@ describe("dockerfile detector", () => {
   it("keeps whitespace inside quoted shell instructions as written", () => {
     const result = parseDockerfile(["FROM node:22-alpine", "ENTRYPOINT printf '%s'  'a  b'", ""]);
 
-    expect(result.candidates[0]?.command).toBe("printf '%s'  'a  b'");
+    expect(result.candidates[0]?.command).toBe("/bin/sh -c 'printf '\\''%s'\\''  '\\''a  b'\\'''");
   });
 
   it("inherits image configuration from a named stage and clears it for an unrelated image", () => {

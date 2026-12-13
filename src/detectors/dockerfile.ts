@@ -74,10 +74,17 @@ function commandToString(command: DockerfileCommand): string {
   return command.form === "exec" ? execToString(command.argv) : command.text;
 }
 
+function shellCommandToString(
+  command: Extract<DockerfileCommand, { form: "shell" }>,
+  prefix: string[] = [],
+): string {
+  return `${execToString([...prefix, ...command.shell])} ${shellQuote(command.text, true)}`;
+}
+
 /**
- * The command Docker runs, in the text form the detector already uses for CMD. Docker appends CMD
- * to an exec ENTRYPOINT. A shell CMD becomes an argument of the shell active when that CMD was
- * defined. A shell ENTRYPOINT already runs through the shell, so Docker does not use CMD with it.
+ * Render Docker's documented ENTRYPOINT/CMD combinations as command text. Docker appends CMD
+ * to an exec ENTRYPOINT. A shell-form CMD appended this way uses the shell captured at definition
+ * time. For shell-form ENTRYPOINT, use the captured shell and omit CMD per the Dockerfile reference.
  */
 function combinedCommand(
   entrypoint: DockerfileCommand | undefined,
@@ -87,10 +94,12 @@ function combinedCommand(
     const command = cmd ? commandToString(cmd) : undefined;
     return command || undefined;
   }
-  if (entrypoint.form === "shell") return entrypoint.text || undefined;
+  if (entrypoint.form === "shell") {
+    return entrypoint.text ? shellCommandToString(entrypoint) : undefined;
+  }
   if (!cmd) return execToString(entrypoint.argv) || undefined;
   if (cmd.form === "exec") return execToString([...entrypoint.argv, ...cmd.argv]) || undefined;
-  return `${execToString([...entrypoint.argv, ...cmd.shell])} ${shellQuote(cmd.text, true)}`;
+  return shellCommandToString(cmd, entrypoint.argv);
 }
 
 registerDetector({
